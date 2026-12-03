@@ -10,7 +10,7 @@ An iPhone app that wraps [moviepickerquiz.com](https://moviepickerquiz.com/en/),
   - **Open in Nuvio** opens `nuvio://meta?type=movie&id=<IMDb ID>`
 - The IMDb ID comes from the page's IMDb link. If a page has none, the app looks the title and year up in Stremio's Cinemeta catalog. If nothing matches, no bar is shown.
 - Links to other sites (IMDb, Wikipedia, YouTube) open in Safari.
-- Swipe from the edge to go back; pull down to reload. Videos never autoplay with sound.
+- A round ‹ back button sits at the top left whenever there is a page to go back to (for example, from a film page back to its list). Swiping from the edge also goes back; pull down to reload. Videos never autoplay with sound.
 
 ## Download
 

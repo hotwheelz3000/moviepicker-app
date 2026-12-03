@@ -8,11 +8,46 @@ enum Site {
     static let host = "moviepickerquiz.com"
 }
 
+/// Shared between the web view and the SwiftUI back button.
+@MainActor
+@Observable
+final class Browser {
+    var canGoBack = false
+    weak var webView: WKWebView?
+
+    func goBack() {
+        webView?.goBack()
+    }
+}
+
 struct ContentView: View {
+    @State private var browser = Browser()
+
     var body: some View {
-        WebView(url: Site.home)
-            .ignoresSafeArea(edges: .bottom)
-            .background(Color.black)
+        ZStack(alignment: .topLeading) {
+            WebView(url: Site.home, browser: browser)
+                .ignoresSafeArea(edges: .bottom)
+
+            if browser.canGoBack {
+                Button {
+                    browser.goBack()
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 44, height: 44)
+                        .background(.ultraThinMaterial, in: Circle())
+                        .overlay(Circle().stroke(.white.opacity(0.15), lineWidth: 1))
+                        .shadow(color: .black.opacity(0.4), radius: 6, y: 2)
+                }
+                .accessibilityLabel("Back")
+                .padding(.leading, 12)
+                .padding(.top, 6)
+                .transition(.opacity)
+            }
+        }
+        .animation(.easeInOut(duration: 0.2), value: browser.canGoBack)
+        .background(Color.black)
     }
 }
 
@@ -20,9 +55,10 @@ struct ContentView: View {
 /// "Open in Nuvio" buttons injected on each film page.
 struct WebView: UIViewRepresentable {
     let url: URL
+    let browser: Browser
 
     func makeCoordinator() -> Coordinator {
-        Coordinator()
+        Coordinator(browser: browser)
     }
 
     func makeUIView(context: Context) -> WKWebView {
@@ -46,6 +82,8 @@ struct WebView: UIViewRepresentable {
         webView.scrollView.refreshControl = refresh
 
         context.coordinator.webView = webView
+        browser.webView = webView
+        context.coordinator.watchBackHistory(of: webView)
         webView.load(URLRequest(url: url))
         return webView
     }
@@ -55,6 +93,22 @@ struct WebView: UIViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
         weak var webView: WKWebView?
+        let browser: Browser
+        private var backObservation: NSKeyValueObservation?
+
+        init(browser: Browser) {
+            self.browser = browser
+        }
+
+        /// Shows the back button only when there's a page to go back to.
+        func watchBackHistory(of webView: WKWebView) {
+            backObservation = webView.observe(\.canGoBack, options: [.initial, .new]) { [weak self] view, _ in
+                let canGoBack = view.canGoBack
+                Task { @MainActor in
+                    self?.browser.canGoBack = canGoBack
+                }
+            }
+        }
 
         @objc func reload(_ sender: UIRefreshControl) {
             webView?.reload()
