@@ -1,1 +1,4 @@
-Fix: "Open in Stremio" now loads streams. The link includes the video ID Stremio needs to ask your addons for streams.
+- Stremio ▶ and Nuvio N buttons on every film card in lists, so you can open a film without opening its page first.
+- The app reopens on the last page you viewed.
+- Trailers open in a sheet inside the app instead of Safari.
+- Removed pull-down-to-reload.

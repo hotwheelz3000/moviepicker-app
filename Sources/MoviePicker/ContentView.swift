@@ -1,3 +1,4 @@
+import SafariServices
 import SwiftUI
 import UIKit
 import WebKit
@@ -6,6 +7,27 @@ import WebKit
 enum Site {
     static let home = URL(string: "https://moviepickerquiz.com/en/") ?? URL(fileURLWithPath: "/")
     static let host = "moviepickerquiz.com"
+    private static let lastPageKey = "lastPage"
+
+    static func isSite(_ url: URL) -> Bool {
+        guard let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http",
+              let host = url.host?.lowercased() else { return false }
+        return host == Site.host || host.hasSuffix("." + Site.host)
+    }
+
+    /// The page to open on launch: the last page viewed, or the home page.
+    static var startPage: URL {
+        if let saved = UserDefaults.standard.string(forKey: lastPageKey),
+           let url = URL(string: saved), isSite(url) {
+            return url
+        }
+        return home
+    }
+
+    static func remember(_ url: URL) {
+        guard isSite(url) else { return }
+        UserDefaults.standard.set(url.absoluteString, forKey: lastPageKey)
+    }
 }
 
 /// Shared between the web view and the SwiftUI back button.
@@ -25,7 +47,7 @@ struct ContentView: View {
 
     var body: some View {
         ZStack(alignment: .leading) {
-            WebView(url: Site.home, browser: browser)
+            WebView(url: Site.startPage, browser: browser)
                 .ignoresSafeArea(edges: .bottom)
 
             if browser.canGoBack {
@@ -51,7 +73,7 @@ struct ContentView: View {
 }
 
 /// WKWebView showing moviepickerquiz.com, with "Open in Stremio" and
-/// "Open in Nuvio" buttons injected on each film page.
+/// "Open in Nuvio" buttons injected on film pages and on film cards in lists.
 struct WebView: UIViewRepresentable {
     let url: URL
     let browser: Browser
@@ -76,13 +98,9 @@ struct WebView: UIViewRepresentable {
         webView.backgroundColor = .black
         webView.scrollView.backgroundColor = .black
 
-        let refresh = UIRefreshControl()
-        refresh.addTarget(context.coordinator, action: #selector(Coordinator.reload(_:)), for: .valueChanged)
-        webView.scrollView.refreshControl = refresh
-
         context.coordinator.webView = webView
         browser.webView = webView
-        context.coordinator.watchBackHistory(of: webView)
+        context.coordinator.watchWebView(webView)
         webView.load(URLRequest(url: url))
         return webView
     }
@@ -94,31 +112,27 @@ struct WebView: UIViewRepresentable {
         weak var webView: WKWebView?
         let browser: Browser
         private var backObservation: NSKeyValueObservation?
+        private var urlObservation: NSKeyValueObservation?
 
         init(browser: Browser) {
             self.browser = browser
         }
 
-        /// Shows the back button only when there's a page to go back to.
-        func watchBackHistory(of webView: WKWebView) {
+        /// Shows the back button only when there's a page to go back to, and
+        /// remembers the current page (including #archive and #list views)
+        /// so the app reopens there.
+        func watchWebView(_ webView: WKWebView) {
             backObservation = webView.observe(\.canGoBack, options: [.initial, .new]) { [weak self] view, _ in
                 let canGoBack = view.canGoBack
                 Task { @MainActor in
                     self?.browser.canGoBack = canGoBack
                 }
             }
-        }
-
-        @objc func reload(_ sender: UIRefreshControl) {
-            webView?.reload()
-        }
-
-        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-            webView.scrollView.refreshControl?.endRefreshing()
-        }
-
-        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-            webView.scrollView.refreshControl?.endRefreshing()
+            urlObservation = webView.observe(\.url, options: [.new]) { view, _ in
+                if let url = view.url {
+                    Site.remember(url)
+                }
+            }
         }
 
         func webView(
@@ -134,15 +148,22 @@ struct WebView: UIViewRepresentable {
                 return .cancel
             }
 
-            // Links to other sites (IMDb, Wikipedia, YouTube) open in Safari.
-            if navigationAction.navigationType == .linkActivated && !isSite(url) {
+            // Trailers (YouTube) open in a sheet inside the app.
+            if navigationAction.navigationType == .linkActivated && isTrailer(url) {
+                presentInApp(url)
+                return .cancel
+            }
+
+            // Links to other sites (IMDb, Wikipedia) open in Safari.
+            if navigationAction.navigationType == .linkActivated && !Site.isSite(url) {
                 openOutside(url)
                 return .cancel
             }
             return .allow
         }
 
-        // Links with target="_blank": keep site pages in the app, others go to Safari.
+        // Links with target="_blank": site pages stay in the app, trailers open
+        // in the in-app sheet, others go to Safari.
         func webView(
             _ webView: WKWebView,
             createWebViewWith configuration: WKWebViewConfiguration,
@@ -150,8 +171,10 @@ struct WebView: UIViewRepresentable {
             windowFeatures: WKWindowFeatures
         ) -> WKWebView? {
             if let url = navigationAction.request.url {
-                if isSite(url) {
+                if Site.isSite(url) {
                     webView.load(URLRequest(url: url))
+                } else if isTrailer(url) {
+                    presentInApp(url)
                 } else {
                     openOutside(url)
                 }
@@ -159,9 +182,26 @@ struct WebView: UIViewRepresentable {
             return nil
         }
 
-        private func isSite(_ url: URL) -> Bool {
+        private func isTrailer(_ url: URL) -> Bool {
             guard let host = url.host?.lowercased() else { return false }
-            return host == Site.host || host.hasSuffix("." + Site.host)
+            return host == "youtube.com" || host.hasSuffix(".youtube.com") || host == "youtu.be"
+        }
+
+        /// Shows a page in a Safari sheet over the app; swipe down or tap Done to close.
+        private func presentInApp(_ url: URL) {
+            let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            guard var top = scenes.first?.keyWindow?.rootViewController else {
+                openOutside(url)
+                return
+            }
+            while let next = top.presentedViewController {
+                top = next
+            }
+            let safari = SFSafariViewController(url: url)
+            safari.preferredControlTintColor = UIColor(red: 245 / 255, green: 192 / 255, blue: 74 / 255, alpha: 1)
+            safari.preferredBarTintColor = UIColor(red: 11 / 255, green: 10 / 255, blue: 15 / 255, alpha: 1)
+            safari.dismissButtonStyle = .done
+            top.present(safari, animated: true)
         }
 
         private func openOutside(_ url: URL) {
@@ -173,40 +213,40 @@ struct WebView: UIViewRepresentable {
 }
 
 enum Scripts {
-    /// On film pages (/film/<slug>/), reads the IMDb ID from the page's IMDb
-    /// link (or looks it up in Stremio's Cinemeta catalog by title and year) and
-    /// shows a bar with "Open in Stremio" and "Open in Nuvio" buttons.
+    /// - Film pages (/film/<slug>/): a bottom bar with "Open in Stremio" and
+    ///   "Open in Nuvio", using the IMDb ID from the page's IMDb link (or a
+    ///   Cinemeta lookup by title and year).
+    /// - Film cards in lists, highlights and "Movies like" rows: two small round
+    ///   buttons (Stremio ▶ and Nuvio N). On tap, the card's film page is read
+    ///   for its IMDb ID, then the app opens.
     static let openButtons = #"""
     (function () {
       if (window.__mpqOpenButtons) return;
       window.__mpqOpenButtons = true;
 
       var BAR_ID = 'mpq-open-bar';
+      var CARD_MARK = 'data-mpq-open';
+      var STREMIO_COLOR = '#7b5bf5';
       var lastPath = null;
       var token = 0;
+      var idCache = {};
 
-      function isFilmPage() {
-        return /\/film\/[^\/]+\/?$/.test(location.pathname);
+      function stremioLink(id) { return 'stremio:///detail/movie/' + id + '/' + id; }
+      function nuvioLink(id) { return 'nuvio://meta?type=movie&id=' + id; }
+
+      function isFilmPath(path) {
+        return /\/film\/[^\/?#]+\/?$/.test(path);
       }
 
-      function idFromLinks() {
-        var link = document.querySelector('a[href*="imdb.com/title/tt"]');
+      function idFromHtml(root) {
+        var link = root.querySelector('a[href*="imdb.com/title/tt"]');
         if (!link) return null;
         var match = link.getAttribute('href').match(/tt\d+/);
         return match ? match[0] : null;
       }
 
-      function titleAndYear() {
-        var h1 = document.querySelector('h1');
-        if (!h1) return null;
-        var text = h1.textContent.trim();
-        var match = text.match(/^(.*?)\s*\((\d{4})\)\s*$/);
-        if (match) return { name: match[1], year: match[2] };
-        var slug = location.pathname.match(/-(\d{4})\/?$/);
-        return { name: text, year: slug ? slug[1] : '' };
-      }
-
       function lookUp(info) {
+        if (!info || !info.name) return Promise.resolve(null);
         var url = 'https://v3-cinemeta.strem.io/catalog/movie/top/search=' +
           encodeURIComponent(info.name) + '.json';
         return fetch(url)
@@ -223,14 +263,22 @@ enum Scripts {
           .catch(function () { return null; });
       }
 
+      // Title and year from a film slug like "the-matrix-1999".
+      function infoFromSlug(slug) {
+        var match = slug.match(/^(.*)-(\d{4})$/);
+        var words = (match ? match[1] : slug).replace(/-/g, ' ');
+        return { name: words, year: match ? match[2] : '' };
+      }
+
+      // ---- Film page bar ----
+
       function removeBar() {
         var old = document.getElementById(BAR_ID);
         if (old) old.remove();
-        document.documentElement.style.removeProperty('--mpq-bar-space');
         if (document.body) document.body.style.paddingBottom = '';
       }
 
-      function button(label, href, background, color) {
+      function barButton(label, href, background, color) {
         var a = document.createElement('a');
         a.href = href;
         a.textContent = label;
@@ -254,34 +302,116 @@ enum Scripts {
           '-webkit-backdrop-filter:blur(12px)', 'backdrop-filter:blur(12px)',
           'box-shadow:0 6px 24px rgba(0,0,0,0.45)'
         ].join(';');
-        bar.appendChild(button('Open in Stremio', 'stremio:///detail/movie/' + id + '/' + id, '#7b5bf5', '#fff'));
-        bar.appendChild(button('Open in Nuvio', 'nuvio://meta?type=movie&id=' + id, '#ffffff', '#111'));
+        bar.appendChild(barButton('Open in Stremio', stremioLink(id), STREMIO_COLOR, '#fff'));
+        bar.appendChild(barButton('Open in Nuvio', nuvioLink(id), '#ffffff', '#111'));
         document.body.appendChild(bar);
         document.body.style.paddingBottom = '96px';
       }
 
-      function check() {
+      function checkFilmPage() {
         // Once per page: the site can change pages without a full load.
         if (location.pathname === lastPath || !document.body) return;
         lastPath = location.pathname;
         removeBar();
-        if (!isFilmPage()) return;
+        if (!isFilmPath(location.pathname)) return;
 
         var mine = ++token;
-        var id = idFromLinks();
+        var id = idFromHtml(document);
         if (id) {
           showBar(id);
           return;
         }
-        var info = titleAndYear();
-        if (!info) return;
+        var h1 = document.querySelector('h1');
+        var text = h1 ? h1.textContent.trim() : '';
+        var match = text.match(/^(.*?)\s*\((\d{4})\)\s*$/);
+        var info = match ? { name: match[1], year: match[2] } : infoFromSlug(location.pathname.split('/').filter(Boolean).pop() || '');
         lookUp(info).then(function (found) {
           if (found && mine === token && location.pathname === lastPath) showBar(found);
         });
       }
 
-      check();
-      setInterval(check, 1000);
+      // ---- Buttons on film cards ----
+
+      function idForCard(href) {
+        var slugMatch = href.match(/\/film\/([^\/?#]+)/);
+        if (!slugMatch) return Promise.resolve(null);
+        var slug = slugMatch[1];
+        if (idCache[slug]) return Promise.resolve(idCache[slug]);
+        return fetch(href, { credentials: 'same-origin' })
+          .then(function (res) { return res.ok ? res.text() : ''; })
+          .then(function (html) {
+            var match = html.match(/imdb\.com\/title\/(tt\d+)/);
+            return match ? match[1] : lookUp(infoFromSlug(slug));
+          })
+          .catch(function () { return lookUp(infoFromSlug(slug)); })
+          .then(function (id) {
+            if (id) idCache[slug] = id;
+            return id;
+          });
+      }
+
+      function cardButton(label, title, background, color, makeLink, card) {
+        var b = document.createElement('span');
+        b.setAttribute('role', 'button');
+        b.setAttribute('aria-label', title);
+        b.textContent = label;
+        b.style.cssText = [
+          'width:32px', 'height:32px', 'border-radius:16px', 'display:flex',
+          'align-items:center', 'justify-content:center', 'cursor:pointer',
+          'font:700 14px -apple-system,system-ui,sans-serif', 'line-height:1',
+          'background:' + background, 'color:' + color,
+          'box-shadow:0 2px 8px rgba(0,0,0,0.5)', 'transition:opacity .15s'
+        ].join(';');
+        b.addEventListener('click', function (event) {
+          event.preventDefault();
+          event.stopPropagation();
+          if (b.dataset.busy) return;
+          b.dataset.busy = '1';
+          b.style.opacity = '0.5';
+          idForCard(card.href).then(function (id) {
+            delete b.dataset.busy;
+            b.style.opacity = '1';
+            if (id) {
+              location.href = makeLink(id);
+            } else {
+              b.style.background = '#e5484d';
+              setTimeout(function () { b.style.background = background; }, 1200);
+            }
+          });
+        }, true);
+        return b;
+      }
+
+      function addCardButtons() {
+        var cards = document.querySelectorAll('a[href*="/film/"]:not([' + CARD_MARK + '])');
+        for (var i = 0; i < cards.length; i++) {
+          var card = cards[i];
+          if (!isFilmPath(new URL(card.href, location.href).pathname)) {
+            card.setAttribute(CARD_MARK, 'skip');
+            continue;
+          }
+          // Only real cards (with a box), not plain text links. Hidden cards
+          // (e.g. in a tab not shown yet) are checked again on the next tick.
+          var rect = card.getBoundingClientRect();
+          if (rect.width < 80 || rect.height < 50) continue;
+          card.setAttribute(CARD_MARK, '1');
+          if (getComputedStyle(card).position === 'static') card.style.position = 'relative';
+
+          var holder = document.createElement('span');
+          holder.style.cssText = 'position:absolute;top:6px;right:6px;z-index:5;display:flex;gap:6px';
+          holder.appendChild(cardButton('▶', 'Open in Stremio', STREMIO_COLOR, '#fff', stremioLink, card));
+          holder.appendChild(cardButton('N', 'Open in Nuvio', '#ffffff', '#111', nuvioLink, card));
+          card.appendChild(holder);
+        }
+      }
+
+      function tick() {
+        checkFilmPage();
+        addCardButtons();
+      }
+
+      tick();
+      setInterval(tick, 1000);
     })();
     """#
 }
