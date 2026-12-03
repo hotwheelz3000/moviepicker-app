@@ -24,7 +24,7 @@ struct ContentView: View {
     @State private var browser = Browser()
 
     var body: some View {
-        ZStack(alignment: .topLeading) {
+        ZStack(alignment: .leading) {
             WebView(url: Site.home, browser: browser)
                 .ignoresSafeArea(edges: .bottom)
 
@@ -41,8 +41,7 @@ struct ContentView: View {
                         .shadow(color: .black.opacity(0.4), radius: 6, y: 2)
                 }
                 .accessibilityLabel("Back")
-                .padding(.leading, 12)
-                .padding(.top, 6)
+                .padding(.leading, 10)
                 .transition(.opacity)
             }
         }

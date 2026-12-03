@@ -1,1 +1,1 @@
-Back button: a round ‹ button at the top left takes you from a film page back to the list (shown only when there is a page to go back to).
+New app icon in the site's gold and dark colors. The back button now sits at the middle of the left edge so it no longer covers the site's logo.
