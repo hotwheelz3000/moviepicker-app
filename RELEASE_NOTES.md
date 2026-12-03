@@ -1,1 +1,1 @@
-New app icon in the site's gold and dark colors. The back button now sits at the middle of the left edge so it no longer covers the site's logo.
+Fix: "Open in Stremio" now loads streams. The link includes the video ID Stremio needs to ask your addons for streams.

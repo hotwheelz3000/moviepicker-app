@@ -254,7 +254,7 @@ enum Scripts {
           '-webkit-backdrop-filter:blur(12px)', 'backdrop-filter:blur(12px)',
           'box-shadow:0 6px 24px rgba(0,0,0,0.45)'
         ].join(';');
-        bar.appendChild(button('Open in Stremio', 'stremio:///detail/movie/' + id, '#7b5bf5', '#fff'));
+        bar.appendChild(button('Open in Stremio', 'stremio:///detail/movie/' + id + '/' + id, '#7b5bf5', '#fff'));
         bar.appendChild(button('Open in Nuvio', 'nuvio://meta?type=movie&id=' + id, '#ffffff', '#111'));
         document.body.appendChild(bar);
         document.body.style.paddingBottom = '96px';

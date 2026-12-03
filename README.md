@@ -6,7 +6,7 @@ An iPhone app that wraps [moviepickerquiz.com](https://moviepickerquiz.com/en/),
 
 - Shows the site full screen: the quiz, the lists and the film pages.
 - On every film page, a bar at the bottom has two buttons:
-  - **Open in Stremio** opens `stremio:///detail/movie/<IMDb ID>`
+  - **Open in Stremio** opens `stremio:///detail/movie/<IMDb ID>/<IMDb ID>` (the second ID makes Stremio load streams)
   - **Open in Nuvio** opens `nuvio://meta?type=movie&id=<IMDb ID>`
 - The IMDb ID comes from the page's IMDb link. If a page has none, the app looks the title and year up in Stremio's Cinemeta catalog. If nothing matches, no bar is shown.
 - Links to other sites (IMDb, Wikipedia, YouTube) open in Safari.
