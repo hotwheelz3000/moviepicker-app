@@ -24,6 +24,15 @@ enum Site {
         return home
     }
 
+    /// The quiz home page ("/en/", "/en/#home"). #archive and #list count as
+    /// their own pages, so the back button shows there.
+    static func isHomePage(_ url: URL) -> Bool {
+        guard isSite(url) else { return false }
+        let path = url.path.isEmpty ? "/" : url.path
+        let fragment = url.fragment ?? ""
+        return ["/", "/en", "/en/"].contains(path) && (fragment.isEmpty || fragment == "home")
+    }
+
     static func remember(_ url: URL) {
         guard isSite(url) else { return }
         UserDefaults.standard.set(url.absoluteString, forKey: lastPageKey)
@@ -35,10 +44,26 @@ enum Site {
 @Observable
 final class Browser {
     var canGoBack = false
+    var isHome = true
     weak var webView: WKWebView?
 
+    /// Shown on every page but the home page, even with no history
+    /// (for example right after the app reopens on a film page).
+    var showsBack: Bool { canGoBack || !isHome }
+
+    /// Goes back in history; with no history, goes up one level using the
+    /// site's breadcrumb ("Home › Comedy › Forrest Gump" goes to Comedy),
+    /// or to the home page if the page has no breadcrumb.
     func goBack() {
-        webView?.goBack()
+        guard let webView else { return }
+        if webView.canGoBack {
+            webView.goBack()
+            return
+        }
+        webView.evaluateJavaScript(Scripts.breadcrumbParent) { [weak webView] result, _ in
+            let target = (result as? String).flatMap(URL.init(string:)).flatMap { Site.isSite($0) ? $0 : nil }
+            webView?.load(URLRequest(url: target ?? Site.home))
+        }
     }
 }
 
@@ -50,7 +75,7 @@ struct ContentView: View {
             WebView(url: Site.startPage, browser: browser)
                 .ignoresSafeArea(edges: .bottom)
 
-            if browser.canGoBack {
+            if browser.showsBack {
                 Button {
                     browser.goBack()
                 } label: {
@@ -67,7 +92,7 @@ struct ContentView: View {
                 .transition(.opacity)
             }
         }
-        .animation(.easeInOut(duration: 0.2), value: browser.canGoBack)
+        .animation(.easeInOut(duration: 0.2), value: browser.showsBack)
         .background(Color.black)
     }
 }
@@ -128,9 +153,12 @@ struct WebView: UIViewRepresentable {
                     self?.browser.canGoBack = canGoBack
                 }
             }
-            urlObservation = webView.observe(\.url, options: [.new]) { view, _ in
-                if let url = view.url {
-                    Site.remember(url)
+            urlObservation = webView.observe(\.url, options: [.initial, .new]) { [weak self] view, _ in
+                guard let url = view.url else { return }
+                Site.remember(url)
+                let isHome = Site.isHomePage(url)
+                Task { @MainActor in
+                    self?.browser.isHome = isHome
                 }
             }
         }
@@ -344,6 +372,25 @@ final class TrailerPlayerController: UIViewController, WKNavigationDelegate {
 }
 
 enum Scripts {
+    /// The link one level up in the page's breadcrumb ("Home › Comedy ›
+    /// Forrest Gump" gives the Comedy link), or null if there is none.
+    static let breadcrumbParent = #"""
+    (function () {
+      var boxes = document.querySelectorAll('nav, div, ol, ul, p');
+      for (var i = boxes.length - 1; i >= 0; i--) {
+        var box = boxes[i];
+        var text = box.textContent || '';
+        if (text.length > 200 || text.indexOf('\u203A') === -1) continue;
+        var links = box.querySelectorAll('a[href]');
+        if (!links.length) continue;
+        var first = links[0].getAttribute('href') || '';
+        if (!/^(\/|\/en\/?|https?:\/\/[^\/]*moviepickerquiz\.com\/(en\/?)?)$/.test(first)) continue;
+        return links[links.length - 1].href;
+      }
+      return null;
+    })();
+    """#
+
     /// - Film pages (/film/<slug>/): a bottom bar with "Open in Stremio" and
     ///   "Open in Nuvio", using the IMDb ID from the page's IMDb link (or a
     ///   Cinemeta lookup by title and year).

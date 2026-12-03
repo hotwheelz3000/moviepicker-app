@@ -12,7 +12,7 @@ An iPhone app that wraps [moviepickerquiz.com](https://moviepickerquiz.com/en/),
 - The IMDb ID comes from the page's IMDb link. If a page has none, the app looks the title and year up in Stremio's Cinemeta catalog. If nothing matches, no bar is shown.
 - Trailer: the app finds the first real video in the site's YouTube trailer search (skipping ads) and plays it in its own player sheet. Nothing plays until you tap play; swipe down to close. If no video is found, the search opens in a Safari sheet instead. Other sites (IMDb, Wikipedia) open in Safari.
 - The app reopens on the last page you viewed.
-- A round ‹ back button sits at the middle of the left edge whenever there is a page to go back to (for example, from a film page back to its list). Swiping from the edge also goes back. Videos never autoplay with sound.
+- A round ‹ back button sits at the middle of the left edge on every page except the quiz home page. With history it goes back; with none (for example right after the app reopens on a film page) it goes up one level using the site's breadcrumb (Home › Comedy › Forrest Gump goes to Comedy), or to the home page. Swiping from the edge also goes back. Videos never autoplay with sound.
 
 ## Download
 
