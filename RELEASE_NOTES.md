@@ -1,4 +1,1 @@
-- Stremio ▶ and Nuvio N buttons on every film card in lists, so you can open a film without opening its page first.
-- The app reopens on the last page you viewed.
-- Trailers open in a sheet inside the app instead of Safari.
-- Removed pull-down-to-reload.
+Trailers now play in the app's own player sheet (no Safari). Tap play to start; swipe down to close.

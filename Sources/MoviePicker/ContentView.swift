@@ -150,7 +150,7 @@ struct WebView: UIViewRepresentable {
 
             // Trailers (YouTube) open in a sheet inside the app.
             if navigationAction.navigationType == .linkActivated && isTrailer(url) {
-                presentInApp(url)
+                playTrailer(url)
                 return .cancel
             }
 
@@ -174,7 +174,7 @@ struct WebView: UIViewRepresentable {
                 if Site.isSite(url) {
                     webView.load(URLRequest(url: url))
                 } else if isTrailer(url) {
-                    presentInApp(url)
+                    playTrailer(url)
                 } else {
                     openOutside(url)
                 }
@@ -187,15 +187,32 @@ struct WebView: UIViewRepresentable {
             return host == "youtube.com" || host.hasSuffix(".youtube.com") || host == "youtu.be"
         }
 
-        /// Shows a page in a Safari sheet over the app; swipe down or tap Done to close.
-        private func presentInApp(_ url: URL) {
-            let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-            guard var top = scenes.first?.keyWindow?.rootViewController else {
-                openOutside(url)
-                return
+        /// Finds the trailer video and plays it in the app's own player sheet.
+        /// Falls back to the Safari sheet if no video is found.
+        private func playTrailer(_ url: URL) {
+            Task {
+                if let videoID = await Trailer.videoID(for: url), let top = topViewController() {
+                    top.present(TrailerPlayerController(videoID: videoID), animated: true)
+                } else {
+                    presentInApp(url)
+                }
             }
+        }
+
+        private func topViewController() -> UIViewController? {
+            let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            guard var top = scenes.first?.keyWindow?.rootViewController else { return nil }
             while let next = top.presentedViewController {
                 top = next
+            }
+            return top
+        }
+
+        /// Shows a page in a Safari sheet over the app; swipe down or tap Done to close.
+        private func presentInApp(_ url: URL) {
+            guard let top = topViewController() else {
+                openOutside(url)
+                return
             }
             let safari = SFSafariViewController(url: url)
             safari.preferredControlTintColor = UIColor(red: 245 / 255, green: 192 / 255, blue: 74 / 255, alpha: 1)
@@ -209,6 +226,120 @@ struct WebView: UIViewRepresentable {
                 _ = await UIApplication.shared.open(url)
             }
         }
+    }
+}
+
+/// Finds a YouTube video ID for a trailer link.
+enum Trailer {
+    static func videoID(for url: URL) async -> String? {
+        let parts = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        let host = url.host?.lowercased() ?? ""
+
+        // Direct video links: youtu.be/<id> and youtube.com/watch?v=<id>.
+        if host == "youtu.be" {
+            return valid(String(url.path.dropFirst()))
+        }
+        if let id = parts?.queryItems?.first(where: { $0.name == "v" })?.value {
+            return valid(id)
+        }
+
+        // The site links to a search ("… trailer"): take the first video result.
+        guard url.path.hasPrefix("/results") else { return nil }
+        var request = URLRequest(url: url, timeoutInterval: 10)
+        request.setValue(
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15",
+            forHTTPHeaderField: "User-Agent"
+        )
+        request.setValue("en-US,en;q=0.9", forHTTPHeaderField: "Accept-Language")
+        guard let (data, _) = try? await URLSession.shared.data(for: request),
+              let html = String(data: data, encoding: .utf8),
+              // "videoRenderer" is a normal result; ads at the top use other names.
+              let range = html.range(of: #""videoRenderer":\{"videoId":"[A-Za-z0-9_-]{11}""#, options: .regularExpression) else {
+            return nil
+        }
+        let match = String(html[range])
+        return valid(String(match.suffix(12).dropLast(1)))
+    }
+
+    private static func valid(_ id: String) -> String? {
+        id.range(of: #"^[A-Za-z0-9_-]{11}$"#, options: .regularExpression) != nil ? id : nil
+    }
+}
+
+/// A sheet that plays one YouTube video. Nothing plays until you tap play.
+/// Swipe down to close.
+final class TrailerPlayerController: UIViewController, WKNavigationDelegate {
+    private let videoID: String
+    private var webView: WKWebView?
+
+    init(videoID: String) {
+        self.videoID = videoID
+        super.init(nibName: nil, bundle: nil)
+        modalPresentationStyle = .pageSheet
+        if let sheet = sheetPresentationController {
+            sheet.detents = [.medium(), .large()]
+            sheet.prefersGrabberVisible = true
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not used")
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = UIColor(red: 11 / 255, green: 10 / 255, blue: 15 / 255, alpha: 1)
+
+        let config = WKWebViewConfiguration()
+        config.allowsInlineMediaPlayback = true
+        config.allowsPictureInPictureMediaPlayback = true
+        config.mediaTypesRequiringUserActionForPlayback = .all
+
+        let webView = WKWebView(frame: .zero, configuration: config)
+        webView.isOpaque = false
+        webView.backgroundColor = .clear
+        webView.scrollView.isScrollEnabled = false
+        webView.navigationDelegate = self
+        webView.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(webView)
+        NSLayoutConstraint.activate([
+            webView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            webView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            webView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 20),
+            webView.heightAnchor.constraint(equalTo: webView.widthAnchor, multiplier: 9.0 / 16.0)
+        ])
+        self.webView = webView
+
+        // The embed needs a real site as the page origin, or YouTube refuses to play it.
+        let html = """
+        <!doctype html><html><head>
+        <meta name="viewport" content="width=device-width,initial-scale=1">
+        <meta name="referrer" content="strict-origin-when-cross-origin">
+        <style>html,body{margin:0;height:100%;background:transparent}iframe{border:0;width:100%;height:100%}</style>
+        </head><body>
+        <iframe src="https://www.youtube.com/embed/\(videoID)?playsinline=1&rel=0&modestbranding=1"
+          allow="encrypted-media; picture-in-picture; fullscreen" allowfullscreen
+          referrerpolicy="strict-origin-when-cross-origin"></iframe>
+        </body></html>
+        """
+        webView.loadHTMLString(html, baseURL: Site.home)
+    }
+
+    // Keep the player in place: links inside it (YouTube logo, "Watch on
+    // YouTube") open outside the app instead of replacing the video.
+    func webView(
+        _ webView: WKWebView,
+        decidePolicyFor navigationAction: WKNavigationAction
+    ) async -> WKNavigationActionPolicy {
+        let isMainFrame = navigationAction.targetFrame?.isMainFrame ?? true
+        if isMainFrame && navigationAction.navigationType == .linkActivated, let url = navigationAction.request.url {
+            Task {
+                _ = await UIApplication.shared.open(url)
+            }
+            return .cancel
+        }
+        return .allow
     }
 }
 
