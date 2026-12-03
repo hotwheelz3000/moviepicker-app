@@ -1,1 +1,1 @@
-Fix: the back button now shows on every page except the home page, even right after the app reopens on a film page. With no history it goes up one level (film page to its list, list to home).
+The app always starts on the quiz home page again (no more reopening on the last page), so Back always returns to the page you came from.

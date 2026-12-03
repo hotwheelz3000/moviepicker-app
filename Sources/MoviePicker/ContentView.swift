@@ -7,21 +7,11 @@ import WebKit
 enum Site {
     static let home = URL(string: "https://moviepickerquiz.com/en/") ?? URL(fileURLWithPath: "/")
     static let host = "moviepickerquiz.com"
-    private static let lastPageKey = "lastPage"
 
     static func isSite(_ url: URL) -> Bool {
         guard let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http",
               let host = url.host?.lowercased() else { return false }
         return host == Site.host || host.hasSuffix("." + Site.host)
-    }
-
-    /// The page to open on launch: the last page viewed, or the home page.
-    static var startPage: URL {
-        if let saved = UserDefaults.standard.string(forKey: lastPageKey),
-           let url = URL(string: saved), isSite(url) {
-            return url
-        }
-        return home
     }
 
     /// The quiz home page ("/en/", "/en/#home"). #archive and #list count as
@@ -31,11 +21,6 @@ enum Site {
         let path = url.path.isEmpty ? "/" : url.path
         let fragment = url.fragment ?? ""
         return ["/", "/en", "/en/"].contains(path) && (fragment.isEmpty || fragment == "home")
-    }
-
-    static func remember(_ url: URL) {
-        guard isSite(url) else { return }
-        UserDefaults.standard.set(url.absoluteString, forKey: lastPageKey)
     }
 }
 
@@ -47,8 +32,7 @@ final class Browser {
     var isHome = true
     weak var webView: WKWebView?
 
-    /// Shown on every page but the home page, even with no history
-    /// (for example right after the app reopens on a film page).
+    /// Shown on every page but the home page.
     var showsBack: Bool { canGoBack || !isHome }
 
     /// Goes back in history; with no history, goes up one level using the
@@ -72,7 +56,7 @@ struct ContentView: View {
 
     var body: some View {
         ZStack(alignment: .leading) {
-            WebView(url: Site.startPage, browser: browser)
+            WebView(url: Site.home, browser: browser)
                 .ignoresSafeArea(edges: .bottom)
 
             if browser.showsBack {
@@ -143,9 +127,7 @@ struct WebView: UIViewRepresentable {
             self.browser = browser
         }
 
-        /// Shows the back button only when there's a page to go back to, and
-        /// remembers the current page (including #archive and #list views)
-        /// so the app reopens there.
+        /// Tracks history and whether the home page is showing, for the back button.
         func watchWebView(_ webView: WKWebView) {
             backObservation = webView.observe(\.canGoBack, options: [.initial, .new]) { [weak self] view, _ in
                 let canGoBack = view.canGoBack
@@ -155,7 +137,6 @@ struct WebView: UIViewRepresentable {
             }
             urlObservation = webView.observe(\.url, options: [.initial, .new]) { [weak self] view, _ in
                 guard let url = view.url else { return }
-                Site.remember(url)
                 let isHome = Site.isHomePage(url)
                 Task { @MainActor in
                     self?.browser.isHome = isHome
